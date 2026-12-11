@@ -11,6 +11,7 @@ import { renderTerminal } from "./card/terminal.js";
 import { destinations, renderFixBody, whereToPut, writeDestinations } from "./fix.js";
 import { FORMULA_LINE } from "./formula.js";
 import { ScanError, scanLogs } from "./scan.js";
+import { renderSelfCheck, selfCheckLogs } from "./selfcheck.js";
 import type { Report } from "./types.js";
 import { round2 } from "./util.js";
 import { VERSION } from "./version.js";
@@ -52,6 +53,22 @@ export async function run(argv: readonly string[], io: Io = defaultIo()): Promis
   if (args.command === "version") {
     io.stdout.write(`${VERSION}\n`);
     return 0;
+  }
+  if (args.command === "self-check") {
+    try {
+      const stats = await selfCheckLogs({
+        paths: args.paths,
+        home: io.home,
+        env: io.env,
+        agent: args.agent,
+      });
+      io.stdout.write(renderSelfCheck(stats));
+      return 0;
+    } catch (error) {
+      const message = error instanceof ScanError ? error.message : "Self-check failed.";
+      io.stderr.write(`${message}\n`);
+      return 1;
+    }
   }
 
   let report: Report;

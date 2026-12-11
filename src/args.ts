@@ -9,7 +9,7 @@ export class ArgError extends Error {
 }
 
 export interface Args {
-  command: "scan" | "fix" | "help" | "version";
+  command: "scan" | "fix" | "help" | "version" | "self-check";
   paths: string[];
   agent: "auto" | AgentId;
   redact: boolean;
@@ -50,6 +50,7 @@ export function parseArgs(argv: readonly string[]): Args {
 
   let sawHelp = args.command === "help";
   let sawVersion = false;
+  let sawSelfCheck = false;
 
   while (rest.length > 0) {
     const token = rest.shift();
@@ -67,6 +68,9 @@ export function parseArgs(argv: readonly string[]): Args {
       case "--help":
       case "-h":
         sawHelp = true;
+        break;
+      case "--self-check":
+        sawSelfCheck = true;
         break;
       case "--version":
       case "-V":
@@ -130,6 +134,7 @@ export function parseArgs(argv: readonly string[]): Args {
   }
 
   if (sawHelp) args.command = "help";
+  else if (sawSelfCheck) args.command = "self-check";
   else if (sawVersion && args.command === "scan" && args.paths.length === 0)
     args.command = "version";
   return args;
@@ -171,6 +176,7 @@ export const HELP = `tic-score — count a coding agent's verbal tics from local
 Usage
   tic-score [scan] [options]
   tic-score fix [options]
+  tic-score --self-check [options]
   tic-score --help
   tic-score --version
 
@@ -180,6 +186,9 @@ score card. Nothing is uploaded. The share card contains counts and the tic
 phrases only.
 
 Options
+  --self-check          Print parse stats and exit. Counts only: files,
+                        record types, branches and sidechains dropped, and
+                        parse errors. No transcript text, paths, or score.
   --path <dir|file>     Log location. Repeatable. Replaces the default home
                         directories. A directory is walked for .jsonl files.
   --agent <name>        auto (default), claude, or codex

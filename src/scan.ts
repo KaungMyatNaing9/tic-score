@@ -25,18 +25,20 @@ export class ScanError extends Error {
   }
 }
 
+export function noLogsMessage(looked: readonly string[]): string {
+  const where = looked.join(", ");
+  return `No session logs found. Looked in ${where}. Pass --path with a Claude Code project directory, a Codex sessions directory, or a folder of .jsonl files.`;
+}
+
 export async function scanLogs(options: ScanOptions): Promise<Report> {
   const cutoff = options.compare ? parseCutoff(options.compare) : null;
   if (options.compare && cutoff === null) {
     throw new ScanError(`Could not parse --compare date "${options.compare}". Use YYYY-MM-DD.`);
   }
 
-  const located = await locateFiles(options.paths, options.home, options.env);
+  const located = await locateLogFiles(options.paths, options.home, options.env);
   if (located.files.length === 0) {
-    const looked = located.looked.join(", ");
-    throw new ScanError(
-      `No session logs found. Looked in ${looked}. Pass --path with a Claude Code project directory, a Codex sessions directory, or a folder of .jsonl files.`,
-    );
+    throw new ScanError(noLogsMessage(located.looked));
   }
 
   const pieces: Piece[] = [];
@@ -126,11 +128,11 @@ function summarizeWarnings(
   return summary;
 }
 
-async function locateFiles(
+export async function locateLogFiles(
   paths: readonly string[],
   home: string,
   env: NodeJS.ProcessEnv,
-): Promise<{ files: string[]; skipped: string[]; looked: string[] }> {
+): Promise<{ files: string[]; skipped: string[]; looked: string[]; missing: string[] }> {
   if (paths.length === 0) {
     const roots = defaultRoots(home, env);
     const found = await findLogFiles(roots);
@@ -138,6 +140,7 @@ async function locateFiles(
       files: found.files,
       skipped: found.skipped,
       looked: roots.map((root) => root.dir),
+      missing: found.missing,
     };
   }
 
@@ -145,6 +148,7 @@ async function locateFiles(
   const skipped: string[] = [];
   const looked: string[] = [];
   const directories: LogRoot[] = [];
+  let missing: string[] = [];
 
   for (const input of paths) {
     const resolved = path.resolve(input);
@@ -170,9 +174,18 @@ async function locateFiles(
     const found = await findLogFiles(directories);
     files.push(...found.files);
     skipped.push(...found.skipped);
+    missing = found.missing;
   }
   files.sort();
-  return { files, skipped, looked };
+  return { files, skipped, looked, missing };
+}
+
+/** Parser a scan would use. Unknown files are tried with both, matching `scanLogs`. */
+export function selectParser(content: string, sessionId: string, agent: "auto" | AgentId): AgentId {
+  if (agent !== "auto") return agent;
+  const detected = detectFormat(content);
+  if (detected === "claude" || detected === "codex") return detected;
+  return parseFile(content, sessionId, "unknown").agent;
 }
 
 function parseFile(

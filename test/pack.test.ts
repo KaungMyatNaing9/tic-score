@@ -14,6 +14,27 @@ test("a packed tarball runs the tic-score bin without a registry", async () => {
   const tarball = path.resolve(packed[0]?.filename ?? "");
   assert.match(tarball, /tic-score-0\.1\.0\.tgz$/);
 
+  // `npm ci` stores the tarball, not the registry document `npm install --offline`
+  // needs in order to pick @resvg/resvg-js and its platform package. Fetch that
+  // dependency once, then install and run the packed CLI with the registry closed.
+  const resvg = JSON.parse(
+    await readFile(path.join("node_modules", "@resvg", "resvg-js", "package.json"), "utf8"),
+  ) as { version: string };
+  const seed = await mkdtemp(path.join(tmpdir(), "tic-seed-"));
+  await exec(
+    "npm",
+    [
+      "install",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--prefix",
+      seed,
+      `@resvg/resvg-js@${resvg.version}`,
+    ],
+    { cwd: process.cwd() },
+  );
+
   const dir = await mkdtemp(path.join(tmpdir(), "tic-pack-"));
   await exec("npm", ["init", "-y"], { cwd: dir });
   await exec(

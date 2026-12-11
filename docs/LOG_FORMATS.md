@@ -1,6 +1,6 @@
 # Log formats
 
-Checked on 2026-11-13. This machine had no `~/.claude` and no `~/.codex` tree, so nothing below was confirmed by opening one of Kaung's real sessions. "Verified" means a public source described it and the parser follows that description. "Assumed" means the parser accepts it so a slightly different file does not crash or silently double-count, and a test covers the behavior.
+Checked on 2026-11-13. This machine had no `~/.claude` and no `~/.codex` tree, so nothing below was confirmed by opening one of Kaung's real sessions. On a machine that has them, `node dist/cli.js --self-check` prints parse stats only (files, record counts by type, branches and sidechains dropped, parse errors) and does not print log text. "Verified" means a public source described it and the parser follows that description. "Assumed" means the parser accepts it so a slightly different file does not crash or silently double-count, and a test covers the behavior.
 
 Sources read for this:
 

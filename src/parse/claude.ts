@@ -17,6 +17,12 @@ interface ClaudeRec {
   messageId: string | null;
   texts: string[];
   skip: boolean;
+  sidechain: boolean;
+}
+
+export interface ClaudeDropStats {
+  branchRecordsDropped: number;
+  sidechainRecordsDropped: number;
 }
 
 /**
@@ -32,6 +38,19 @@ interface ClaudeRec {
  * versus what this parser accepts defensively.
  */
 export function parseClaude(content: string, sessionId: string): ParseResult {
+  return readClaude(content, sessionId).result;
+}
+
+/** Assistant text the ancestry walk leaves off the active leaf. No prose. */
+export function claudeDropStats(content: string): ClaudeDropStats {
+  const read = readClaude(content, "drop-stats");
+  return {
+    branchRecordsDropped: read.branchRecordsDropped,
+    sidechainRecordsDropped: read.sidechainRecordsDropped,
+  };
+}
+
+function readClaude(content: string, sessionId: string): { result: ParseResult } & ClaudeDropStats {
   const lines = content.split(/\n/);
   const records: ClaudeRec[] = [];
   let malformed = 0;
@@ -57,6 +76,7 @@ export function parseClaude(content: string, sessionId: string): ParseResult {
     if (session && !fileSession) fileSession = session;
     if (record.isApiErrorMessage === true) continue;
     const type = asString(record.type) ?? "";
+    const sidechain = record.isSidechain === true;
     if (type !== "assistant") {
       records.push({
         index,
@@ -66,6 +86,7 @@ export function parseClaude(content: string, sessionId: string): ParseResult {
         messageId: null,
         texts: [],
         skip: true,
+        sidechain,
       });
       continue;
     }
@@ -79,17 +100,22 @@ export function parseClaude(content: string, sessionId: string): ParseResult {
       messageId: extracted.id ?? asString(record.requestId),
       texts: extracted.texts,
       skip: false,
+      sidechain,
     });
   }
 
   const active = selectActivePath(records);
-  const pieces = piecesFromPath(active, sessionId);
+  const pieces = piecesFromPath(active.kept, sessionId);
   const known = records.some((record) => record.uuid || !record.skip || record.texts.length > 0);
   return {
-    pieces,
-    malformed,
-    records: known ? records.length : 0,
-    sessionId: fileSession,
+    result: {
+      pieces,
+      malformed,
+      records: known ? records.length : 0,
+      sessionId: fileSession,
+    },
+    branchRecordsDropped: active.branchRecordsDropped,
+    sidechainRecordsDropped: active.sidechainRecordsDropped,
   };
 }
 
@@ -114,11 +140,16 @@ function assistantTexts(message: Record<string, unknown>): { id: string | null; 
   return { id, texts };
 }
 
-function selectActivePath(records: readonly ClaudeRec[]): ClaudeRec[] {
+function selectActivePath(records: readonly ClaudeRec[]): {
+  kept: ClaudeRec[];
+  branchRecordsDropped: number;
+  sidechainRecordsDropped: number;
+} {
+  const prose = records.filter((record) => !record.skip && record.texts.length > 0);
   const linked = records.some((record) => record.parentUuid);
   const withUuid = records.filter((record) => record.uuid);
   if (!linked || withUuid.length < 2) {
-    return records.filter((record) => !record.skip && record.texts.length > 0);
+    return { kept: prose, branchRecordsDropped: 0, sidechainRecordsDropped: 0 };
   }
 
   const byUuid = new Map<string, ClaudeRec>();
@@ -131,7 +162,7 @@ function selectActivePath(records: readonly ClaudeRec[]): ClaudeRec[] {
   }
   const leaves = records.filter((record) => record.uuid && !parents.has(record.uuid));
   if (leaves.length === 0) {
-    return records.filter((record) => !record.skip && record.texts.length > 0);
+    return { kept: prose, branchRecordsDropped: 0, sidechainRecordsDropped: 0 };
   }
   leaves.sort((a, b) => {
     const at = a.timestamp ?? Number.NEGATIVE_INFINITY;
@@ -140,7 +171,7 @@ function selectActivePath(records: readonly ClaudeRec[]): ClaudeRec[] {
     return b.index - a.index;
   });
   const leaf = leaves[0];
-  if (!leaf) return [];
+  if (!leaf) return { kept: [], branchRecordsDropped: 0, sidechainRecordsDropped: 0 };
 
   const path: ClaudeRec[] = [];
   const seen = new Set<string>();
@@ -155,7 +186,17 @@ function selectActivePath(records: readonly ClaudeRec[]): ClaudeRec[] {
   const orphanTexts = records.filter(
     (record) => !record.skip && record.texts.length > 0 && !record.uuid,
   );
-  return [...path, ...orphanTexts];
+  const kept = [...path, ...orphanTexts];
+  const keptUuids = new Set(kept.map((record) => record.uuid).filter((uuid) => uuid !== null));
+  let branchRecordsDropped = 0;
+  let sidechainRecordsDropped = 0;
+  for (const record of records) {
+    if (!record.uuid || keptUuids.has(record.uuid)) continue;
+    if (record.skip || record.texts.length === 0) continue;
+    branchRecordsDropped += 1;
+    if (record.sidechain) sidechainRecordsDropped += 1;
+  }
+  return { kept, branchRecordsDropped, sidechainRecordsDropped };
 }
 
 function piecesFromPath(records: readonly ClaudeRec[], sessionId: string): Piece[] {
