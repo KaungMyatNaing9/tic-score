@@ -194,7 +194,7 @@ The same run, plain terminal, width 64:
 
 ## Tests
 
-`npm test` typechecks, lints is separate (`npm run lint`), and runs the unit, snapshot, end-to-end, and packed-tarball tests. The tarball test installs with `npm install --offline` and runs `npx --offline --no-install tic-score`. GitHub Actions runs typecheck and `npm test` on Node.js 22.
+`npm test` typechecks, lints is separate (`npm run lint`), and runs the unit, snapshot, end-to-end, and packed-tarball tests. The tarball test installs with `npm install --offline` and runs `npx --offline --no-install tic-score`. GitHub Actions on Node.js 22 builds, typechecks, and runs `npm test`. The test imports are compiled JavaScript, so typecheck runs after the build.
 
 `--self-check` is covered on the synthetic fixtures. Real `~/.claude` and `~/.codex` logs were not present on the machine that built this. Run `node dist/cli.js --self-check` locally to validate those trees. Format notes, including what was checked against public sources and what is only defensive, are in [docs/LOG_FORMATS.md](docs/LOG_FORMATS.md).
 
