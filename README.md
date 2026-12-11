@@ -10,6 +10,8 @@ npm test
 node dist/cli.js --path fixtures --no-export
 ```
 
+Node.js 22.6.0 or newer. `npm test` runs the TypeScript tests with `--experimental-strip-types`, which Node.js added in 22.6.0. Node.js 20 and Node.js 22.5 do not have that flag. `engines` is `>=22.6.0`.
+
 On your own machine, after `npm run build`:
 
 ```bash
@@ -17,6 +19,8 @@ node dist/cli.js
 ```
 
 That scans Claude Code logs under `${CLAUDE_CONFIG_DIR:-~/.claude}/projects` and Codex CLI rollouts under `${CODEX_HOME:-~/.codex}/sessions` plus `archived_sessions`. Pass `--path` to point at a directory or a single `.jsonl` file instead. `--path` replaces the home directories. It does not add to them.
+
+To see whether those real logs parse, use `--self-check` (below). That is the check to run on a live `~/.claude` and `~/.codex`. It prints counts only.
 
 `npx tic-score` from the npm registry will not work, because this package has not been published. The verified offline path from a packed tarball is:
 
@@ -31,7 +35,7 @@ npx --offline --no-install tic-score --version
 `--redact` is on unless you pass `--no-redact`.
 
 - The terminal card, the PNG, and the SVG contain counts and the tic phrases only. They do not contain conversation text, file paths, session ids, or tool output.
-- With the default, JSON and warnings are counts only. `--no-redact` adds the scanned log paths to JSON and warnings. It still does not print message text.
+- With the default, JSON and warnings are counts only. `--no-redact` adds the scanned log paths to JSON and warnings. It still does not print message text. `--self-check` does not print paths or transcript text either way.
 - There is no network client in `src/`. A unit test fails if one is imported.
 
 ## What counts
@@ -86,6 +90,32 @@ After the catalog matches are masked, tic-score counts 1–3 word sequences and 
 - is at least 8× the English baseline rate
 
 With one session, discovery is noisier. A topic phrase can pass. The card marks off-list phrases with `found`.
+
+## Check real logs
+
+The fixtures in this repo are synthetic. On your machine, after `npm run build`:
+
+```bash
+node dist/cli.js --self-check
+```
+
+That reads the same default directories as a normal scan. `--path` replaces them. The command prints one JSON object and does not write a card or a score:
+
+| Field | What it counts |
+| --- | --- |
+| `files.scanned` | Log files that were read |
+| `files.skipped` | Prompt-suggestion files and index files that were not read |
+| `files.unreadable` | Files that could not be read |
+| `files.directoriesMissing` | Default directories that are not there |
+| `files.byParser` | Files handled by the Claude parser and the Codex parser |
+| `recordsByType` | JSON objects by `type`. Codex `response_item` and `event_msg` lines are `type/payload.type` when that payload type is a short token |
+| `dropped.branchRecords` | Claude assistant records with text left off the latest `parentUuid` leaf |
+| `dropped.sidechainRecords` | `isSidechain` records among those dropped assistant records |
+| `sidechainRecords` | Records with `isSidechain: true`. The parser keeps them unless they also sit off the active branch |
+| `forkedSessions` | Codex `session_meta` records with `forked_from_id`. Those sessions are not dropped |
+| `parseErrors` | Lines that are not a JSON object |
+
+Transcript text, session ids, and log paths are not printed. `--no-redact` does not change this command. A bad line is counted and not shown. Parse errors still exit 0, because the counts are the result. No logs at all exits 1.
 
 ## Compare
 
@@ -160,20 +190,13 @@ The same run, plain terminal, width 64:
 
 ## Measured speed
 
-On the machine that ran the tests, in-process scans of `fixtures/` (51,959 bytes, 14 files, 7,461 assistant words):
-
-| Run | Time |
-| --- | --- |
-| First scan, including the one-time baseline load | 57.8 ms |
-| Mean of the next 20 scans | 11.9 ms |
-
-That is not a measurement of a large real log directory. `npm run measure` prints the numbers again.
+`npm run measure` times an in-process scan of `fixtures/`. It prints the first scan, which includes the one-time baseline load, the mean of the next 20 scans, and the machine that produced those timings: platform, kernel release, architecture, CPU model, CPU count, and Node version. Those timings are not checked in. The fixture set is small, so this is not a measurement of a large real log directory.
 
 ## Tests
 
-`npm test` typechecks, lints is separate (`npm run lint`), and runs the unit, snapshot, end-to-end, and packed-tarball tests. The tarball test installs with `npm install --offline` and runs `npx --offline --no-install tic-score`.
+`npm test` typechecks, lints is separate (`npm run lint`), and runs the unit, snapshot, end-to-end, and packed-tarball tests. The tarball test installs with `npm install --offline` and runs `npx --offline --no-install tic-score`. GitHub Actions runs typecheck and `npm test` on Node.js 22.
 
-Real `~/.claude` and `~/.codex` logs were not present on the machine that built this, so those paths are untested. Format notes, including what was checked against public sources and what is only defensive, are in [docs/LOG_FORMATS.md](docs/LOG_FORMATS.md).
+`--self-check` is covered on the synthetic fixtures. Real `~/.claude` and `~/.codex` logs were not present on the machine that built this. Run `node dist/cli.js --self-check` locally to validate those trees. Format notes, including what was checked against public sources and what is only defensive, are in [docs/LOG_FORMATS.md](docs/LOG_FORMATS.md).
 
 ## License
 

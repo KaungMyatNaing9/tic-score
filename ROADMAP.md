@@ -24,4 +24,4 @@ Each one needs a fixture captured from that tool's current files, not a guessed 
 
 ## Real logs
 
-The parsers were checked against public format notes and the Codex filename source, then against the synthetic fixtures in this repo. They have not been run on a live `~/.claude` or `~/.codex` tree. The next useful check is a local run on a real directory, with the report kept on that machine.
+The parsers were checked against public format notes and the Codex filename source, then against the synthetic fixtures in this repo. They have not been run on a live `~/.claude` or `~/.codex` tree in this repository. On a machine that has those logs, `node dist/cli.js --self-check` prints parse stats only. That output stays on that machine.

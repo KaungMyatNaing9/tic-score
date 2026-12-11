@@ -1,4 +1,5 @@
 import { readdir, stat } from "node:fs/promises";
+import { arch, cpus, platform, release } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { scanLogs } from "../dist/scan.js";
@@ -13,6 +14,16 @@ async function bytesIn(dir: string): Promise<number> {
   }
   return total;
 }
+
+const cpu = cpus()[0];
+const machine = {
+  platform: platform(),
+  release: release(),
+  arch: arch(),
+  cpuModel: cpu?.model ?? null,
+  cpuCount: cpus().length,
+  node: process.version,
+};
 
 const root = "fixtures";
 const bytes = await bytesIn(root);
@@ -46,6 +57,7 @@ const repeatMs = performance.now() - repeatStarted;
 console.log(
   JSON.stringify(
     {
+      machine,
       fixtureBytes: bytes,
       filesScanned: report.filesScanned,
       assistantWords: report.assistantWords,
