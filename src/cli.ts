@@ -10,6 +10,7 @@ import { renderSvg } from "./card/svg.js";
 import { renderTerminal } from "./card/terminal.js";
 import { destinations, renderFixBody, whereToPut, writeDestinations } from "./fix.js";
 import { FORMULA_LINE } from "./formula.js";
+import { enginesSpecFromPackage, messageFor, packageJsonUrl } from "./node-version.js";
 import { ScanError, scanLogs } from "./scan.js";
 import { renderSelfCheck, selfCheckLogs } from "./selfcheck.js";
 import type { Report } from "./types.js";
@@ -37,6 +38,12 @@ export function defaultIo(): Io {
 }
 
 export async function run(argv: readonly string[], io: Io = defaultIo()): Promise<number> {
+  const tooOld = messageFor(process.versions.node, enginesSpecFromPackage(packageJsonUrl()));
+  if (tooOld) {
+    io.stderr.write(`${tooOld}\n`);
+    return 1;
+  }
+
   let args: ReturnType<typeof parseArgs>;
   try {
     args = parseArgs(argv);

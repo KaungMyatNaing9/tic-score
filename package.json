@@ -23,8 +23,10 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "biome check .",
-    "test": "npm run build && npm run typecheck && node --experimental-strip-types --test test/*.test.ts",
+    "prepare": "npm run build",
+    "test": "node scripts/check-node.mjs && npm run build && npm run typecheck && node --experimental-strip-types --test test/*.test.ts",
     "measure": "npm run build && node --experimental-strip-types scripts/measure.ts",
+    "explain": "npm run build && node dist/example.js",
     "prepack": "npm run build"
   },
   "dependencies": {

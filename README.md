@@ -6,21 +6,22 @@ Nothing is uploaded. The package is MIT-licensed and **not published to npm**. O
 
 ```bash
 npm install
-npm test
 node dist/cli.js --path fixtures --no-export
+node dist/cli.js --self-check --path fixtures
 ```
 
-Node.js 22.6.0 or newer. `npm test` runs the TypeScript tests with `--experimental-strip-types`, which Node.js added in 22.6.0. Node.js 20 and Node.js 22.5 do not have that flag. `engines` is `>=22.6.0`.
+Node.js 22.6.0 or newer. `engines` is `>=22.6.0`. An older Node.js fails `npm install`, `npm test`, and the CLI, and the message names the version it found and the version it needs. `npm test` runs the TypeScript tests with `--experimental-strip-types`, which Node.js added in 22.6.0. Node.js 20 and Node.js 22.5 do not have that flag.
 
-On your own machine, after `npm run build`:
+`npm install` builds `dist/`. The first command scores the synthetic fixtures. The second prints parse stats for those same files. `--path` replaces the home directories. It does not add to them.
+
+On your own machine:
 
 ```bash
 node dist/cli.js
+node dist/cli.js --self-check
 ```
 
-That scans Claude Code logs under `${CLAUDE_CONFIG_DIR:-~/.claude}/projects` and Codex CLI rollouts under `${CODEX_HOME:-~/.codex}/sessions` plus `archived_sessions`. Pass `--path` to point at a directory or a single `.jsonl` file instead. `--path` replaces the home directories. It does not add to them.
-
-To see whether those real logs parse, use `--self-check` (below). That is the check to run on a live `~/.claude` and `~/.codex`. It prints counts only.
+That scans Claude Code logs under `${CLAUDE_CONFIG_DIR:-~/.claude}/projects` and Codex CLI rollouts under `${CODEX_HOME:-~/.codex}/sessions` plus `archived_sessions`. If `~/.claude` and `~/.codex` are not on the machine, the command names those folders and exits. An empty log, or a log with no JSON objects, exits with an error instead of a score. `--self-check` is the check to run on a live tree. It prints counts only. The fields are below.
 
 `npx tic-score` from the npm registry will not work, because this package has not been published. The verified offline path from a packed tarball is:
 
@@ -28,6 +29,13 @@ To see whether those real logs parse, use `--self-check` (below). That is the ch
 npm pack
 npm install --offline ./tic-score-0.1.0.tgz
 npx --offline --no-install tic-score --version
+```
+
+The same tarball also installs a global `tic-score` command. `bin` is `./dist/cli.js`. `files` are `dist`, this README, the license, the roadmap, and `docs/LOG_FORMATS.md`. `engines` is `>=22.6.0`.
+
+```bash
+npm install -g ./tic-score-0.1.0.tgz
+tic-score --version
 ```
 
 ## Privacy
@@ -77,6 +85,21 @@ The card shows the largest contributors. The score still counts every curated ti
 | 56–75 | Tic-forward |
 | 76–100 | Catchphrase machine |
 
+## What the score means
+
+The number is a rate. Hits are divided by assistant words, so one tic in a very short log can reach the top band. A longer log with that tic only a few times scores lower. `npm run explain` prints this worked example from one Codex fixture. Every figure in the block is that command's output:
+
+```
+fixture: fixtures/codex/sessions/2026/02/02/rollout-2026-02-02T10-00-00-cccccccc-cccc-4ccc-8ccc-cccccccccccc_dddddddd-dddd-4ddd-8ddd-dddddddddddd.jsonl
+assistant words: 5
+Moreover: 1 hit, 200 per 1,000 words, weight 0.4
+curated: 80
+discovered: 0
+C: 80
+score = round(100 × (1 − e^(−80 / 8))) = 100
+band: Catchphrase machine
+```
+
 Weights live in `src/tics.ts` and are part of the formula. The em dash weight is 0.15 because a dash is punctuation: 20 dashes per 1,000 words adds 3.0 to C. `You're absolutely right` is 1.6. `load-bearing` is 1.5. `Furthermore` is 0.3. Overlapping phrases do not double-count: `Let me know` consumes the span, so it is not also `Let me`.
 
 ### Phrases that are not on the list
@@ -93,7 +116,7 @@ With one session, discovery is noisier. A topic phrase can pass. The card marks 
 
 ## Check real logs
 
-The fixtures in this repo are synthetic. On your machine, after `npm run build`:
+The fixtures in this repo are synthetic. On your machine, after `npm install`:
 
 ```bash
 node dist/cli.js --self-check
@@ -115,7 +138,7 @@ That reads the same default directories as a normal scan. `--path` replaces them
 | `forkedSessions` | Codex `session_meta` records with `forked_from_id`. Those sessions are not dropped |
 | `parseErrors` | Lines that are not a JSON object |
 
-Transcript text, session ids, and log paths are not printed. `--no-redact` does not change this command. A bad line is counted and not shown. Parse errors still exit 0, because the counts are the result. No logs at all exits 1.
+Transcript text, session ids, and log paths are not printed. `--no-redact` does not change this command. A bad line inside a log that also has JSON objects is counted and not shown, and the command exits 0. A log that is empty, or has no JSON objects at all, exits 1. No logs at all exits 1. Missing `~/.claude` and `~/.codex` folders exit 1 and name those paths.
 
 ## Compare
 
