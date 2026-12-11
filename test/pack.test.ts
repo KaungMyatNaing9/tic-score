@@ -65,4 +65,55 @@ test("a packed tarball runs the tic-score bin without a registry", async () => {
   assert.match(report.headline, /load-bearing/);
   const listing = await readFile(path.join(dir, "package.json"), "utf8");
   assert.match(listing, /tic-score/);
+
+  const prefix = await mkdtemp(path.join(tmpdir(), "tic-global-"));
+  await exec(
+    "npm",
+    [
+      "install",
+      "-g",
+      "--prefix",
+      prefix,
+      "--offline",
+      "--no-audit",
+      "--no-fund",
+      "--ignore-scripts",
+      tarball,
+    ],
+    { cwd: dir },
+  );
+  const installedRoot = path.join(prefix, "lib", "node_modules", "tic-score");
+  const installed = JSON.parse(
+    await readFile(path.join(installedRoot, "package.json"), "utf8"),
+  ) as {
+    bin: { "tic-score": string };
+    files: string[];
+    engines: { node: string };
+  };
+  assert.deepEqual(installed.bin, { "tic-score": "./dist/cli.js" });
+  assert.deepEqual(installed.files, [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "ROADMAP.md",
+    "docs/LOG_FORMATS.md",
+  ]);
+  assert.equal(installed.engines.node, ">=22.6.0");
+  const cli = await readFile(path.join(installedRoot, "dist", "cli.js"), "utf8");
+  assert.equal(cli.startsWith("#!/usr/bin/env node\n"), true);
+  const bin = path.join(prefix, "bin", "tic-score");
+  const globalVersion = await exec(bin, ["--version"]);
+  assert.equal(globalVersion.stdout.trim(), "0.1.0");
+  const globalScan = await exec(bin, [
+    "--path",
+    path.resolve("fixtures/claude/rewind.jsonl"),
+    "--no-export",
+    "--json",
+  ]);
+  const rewound = JSON.parse(globalScan.stdout) as {
+    assistantWords: number;
+    score: { value: number };
+  };
+  assert.equal(rewound.assistantWords, 10);
+  assert.equal(rewound.score.value, 0);
 });

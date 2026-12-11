@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -134,6 +134,60 @@ test("missing logs exit 1 and bad flags exit 2", async () => {
   const missing = capture(cwd, home);
   assert.equal(await run(["--path", cwd, "--no-export"], missing.io), 1);
   assert.match(missing.err(), /No session logs found/);
+  assert.equal(missing.out(), "");
   const bad = capture(cwd, home);
   assert.equal(await run(["--top", "0"], bad.io), 2);
+});
+
+test("missing home folders name ~/.claude and ~/.codex", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "tic-e2e-"));
+  const home = await mkdtemp(path.join(tmpdir(), "tic-home-"));
+  const bare = capture(cwd, home);
+  assert.equal(await run(["--no-export"], bare.io), 1);
+  assert.match(bare.err(), /No Claude Code or Codex folder/);
+  assert.match(bare.err(), new RegExp(path.join(home, ".claude")));
+  assert.match(bare.err(), new RegExp(path.join(home, ".codex")));
+  assert.match(bare.err(), /does not exist/);
+  assert.equal(bare.out(), "");
+
+  await mkdir(path.join(home, ".claude"));
+  await mkdir(path.join(home, ".codex"));
+  const emptyHomes = capture(cwd, home);
+  assert.equal(await run(["--self-check"], emptyHomes.io), 1);
+  assert.match(emptyHomes.err(), /have no transcripts/);
+  assert.equal(emptyHomes.err().includes("does not exist"), false);
+  assert.equal(emptyHomes.out(), "");
+});
+
+test("an empty or corrupt log is an error, not a zero score", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "tic-e2e-"));
+  const home = await mkdtemp(path.join(tmpdir(), "tic-home-"));
+  const empty = capture(cwd, home);
+  assert.equal(await run(["--path", "fixtures/claude/empty.jsonl", "--no-export"], empty.io), 1);
+  assert.match(empty.err(), /This log is empty/);
+  assert.equal(empty.out(), "");
+
+  const weird = capture(cwd, home);
+  assert.equal(await run(["--path", "fixtures/claude/weird.jsonl", "--no-export"], weird.io), 1);
+  assert.match(weird.err(), /no JSON objects/);
+  assert.match(weird.err(), /3 lines could not be parsed/);
+  assert.equal(weird.out().includes("hello"), false);
+  assert.equal(weird.err().includes("hello"), false);
+
+  const selfCheck = capture(cwd, home);
+  assert.equal(
+    await run(["--self-check", "--path", "fixtures/claude/weird.jsonl"], selfCheck.io),
+    1,
+  );
+  assert.match(selfCheck.err(), /no JSON objects/);
+  assert.equal(selfCheck.out(), "");
+
+  const userOnly = path.join(cwd, "user-only.jsonl");
+  await writeFile(
+    userOnly,
+    `${JSON.stringify({ type: "user", message: { role: "user", content: "hello there" } })}\n`,
+  );
+  const valid = capture(cwd, home);
+  assert.equal(await run(["--path", userOnly, "--no-export", "--plain"], valid.io), 0);
+  assert.equal(valid.out().includes("hello there"), false);
 });

@@ -1,6 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { claudeDropStats } from "./parse/claude.js";
-import { locateLogFiles, noLogsMessage, ScanError, selectParser } from "./scan.js";
+import {
+  describeNoLogs,
+  emptyOrCorruptMessage,
+  locateLogFiles,
+  ScanError,
+  selectParser,
+  unreadableMessage,
+} from "./scan.js";
 import type { AgentId } from "./types.js";
 import { asRecord, asString } from "./util.js";
 
@@ -52,12 +59,18 @@ export function renderSelfCheck(report: SelfCheckReport): string {
 
 export async function selfCheckLogs(options: SelfCheckOptions): Promise<SelfCheckReport> {
   const located = await locateLogFiles(options.paths, options.home, options.env);
-  if (located.files.length === 0) throw new ScanError(noLogsMessage(located.looked));
+  if (located.files.length === 0) {
+    throw new ScanError(
+      await describeNoLogs(options.paths, options.home, options.env, located.looked),
+    );
+  }
 
   const byParser: Record<AgentId, number> = { claude: 0, codex: 0 };
   const typeCounts = new Map<string, number>();
   let scanned = 0;
   let unreadable = 0;
+  let emptyFiles = 0;
+  let corruptFiles = 0;
   let parseErrors = 0;
   let branchRecords = 0;
   let sidechainRecordsDropped = 0;
@@ -76,6 +89,10 @@ export async function selfCheckLogs(options: SelfCheckOptions): Promise<SelfChec
     const parser = selectParser(content, file, options.agent);
     byParser[parser] += 1;
     const census = censusContent(content);
+    if (census.jsonObjects === 0) {
+      if (content.replace(/^\uFEFF/, "").trim() === "") emptyFiles += 1;
+      else corruptFiles += 1;
+    }
     parseErrors += census.parseErrors;
     sidechainRecords += census.sidechainRecords;
     forkedSessions += census.forkedSessions;
@@ -87,6 +104,20 @@ export async function selfCheckLogs(options: SelfCheckOptions): Promise<SelfChec
       branchRecords += dropped.branchRecordsDropped;
       sidechainRecordsDropped += dropped.sidechainRecordsDropped;
     }
+  }
+
+  if (scanned === 0) throw new ScanError(unreadableMessage(unreadable));
+  const jsonObjects = [...typeCounts.values()].reduce((sum, count) => sum + count, 0);
+  if (jsonObjects === 0) {
+    throw new ScanError(
+      emptyOrCorruptMessage({
+        files: scanned,
+        emptyFiles,
+        corruptFiles,
+        badLines: parseErrors,
+        path: located.files.length === 1 ? (located.files[0] ?? null) : null,
+      }),
+    );
   }
 
   return {
@@ -113,11 +144,13 @@ function censusContent(content: string): {
   parseErrors: number;
   sidechainRecords: number;
   forkedSessions: number;
+  jsonObjects: number;
 } {
   const recordsByType = new Map<string, number>();
   let parseErrors = 0;
   let sidechainRecords = 0;
   let forkedSessions = 0;
+  let jsonObjects = 0;
   for (const raw of content.split(/\n/)) {
     const line = raw.replace(/^\uFEFF/, "").trim();
     if (!line) continue;
@@ -133,12 +166,13 @@ function censusContent(content: string): {
       parseErrors += 1;
       continue;
     }
+    jsonObjects += 1;
     const key = recordTypeKey(record);
     recordsByType.set(key, (recordsByType.get(key) ?? 0) + 1);
     if (record.isSidechain === true) sidechainRecords += 1;
     if (isForkedSession(record)) forkedSessions += 1;
   }
-  return { recordsByType, parseErrors, sidechainRecords, forkedSessions };
+  return { recordsByType, parseErrors, sidechainRecords, forkedSessions, jsonObjects };
 }
 
 function isForkedSession(record: Record<string, unknown>): boolean {

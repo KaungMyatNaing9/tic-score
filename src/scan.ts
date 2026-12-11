@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { analyze } from "./analyze.js";
-import { acceptsFile, defaultRoots, findLogFiles, type LogRoot } from "./discover.js";
+import { acceptsFile, agentHomes, defaultRoots, findLogFiles, type LogRoot } from "./discover.js";
 import { type ParseResult, parseClaude } from "./parse/claude.js";
 import { parseCodex } from "./parse/codex.js";
 import { detectFormat } from "./parse/detect.js";
@@ -25,9 +25,101 @@ export class ScanError extends Error {
   }
 }
 
-export function noLogsMessage(looked: readonly string[]): string {
-  const where = looked.join(", ");
-  return `No session logs found. Looked in ${where}. Pass --path with a Claude Code project directory, a Codex sessions directory, or a folder of .jsonl files.`;
+export interface NoLogsInfo {
+  looked: readonly string[];
+  customPath: boolean;
+  claudeHome: string;
+  codexHome: string;
+  claudeExists: boolean;
+  codexExists: boolean;
+}
+
+export function noLogsMessage(info: NoLogsInfo): string {
+  const where = info.looked.join(", ");
+  if (info.customPath) {
+    return `No session logs found in ${where}. A log is a .jsonl file with one JSON object per line.`;
+  }
+  const readFrom = `tic-score reads ${info.claudeHome}/projects and ${info.codexHome}/sessions plus ${info.codexHome}/archived_sessions.`;
+  const passPath = "Pass --path with a directory of .jsonl files.";
+  if (!info.claudeExists && !info.codexExists) {
+    return [
+      "No Claude Code or Codex folder on this machine.",
+      `${info.claudeHome} does not exist.`,
+      `${info.codexHome} does not exist.`,
+      readFrom,
+      passPath,
+    ].join("\n");
+  }
+  if (!info.claudeExists) {
+    return [
+      `${info.claudeHome} does not exist.`,
+      `No session logs found in ${info.codexHome}. Looked in ${where}.`,
+      passPath,
+    ].join("\n");
+  }
+  if (!info.codexExists) {
+    return [
+      `${info.codexHome} does not exist.`,
+      `No session logs found in ${info.claudeHome}. Looked in ${where}.`,
+      passPath,
+    ].join("\n");
+  }
+  return [
+    `No session logs found. Looked in ${where}.`,
+    `${info.claudeHome} and ${info.codexHome} exist, and they have no transcripts.`,
+    passPath,
+  ].join("\n");
+}
+
+export function unreadableMessage(count: number): string {
+  const noun = count === 1 ? "log file" : "log files";
+  return `Could not read ${count} ${noun}. tic-score did not score them.`;
+}
+
+export function emptyOrCorruptMessage(info: {
+  files: number;
+  emptyFiles: number;
+  corruptFiles: number;
+  badLines: number;
+  path: string | null;
+}): string {
+  if (info.files === 1 && info.path && info.emptyFiles === 1 && info.corruptFiles === 0) {
+    return `This log is empty (${info.path}). A session log is JSONL: one JSON object per line. tic-score did not score it.`;
+  }
+  if (info.files === 1 && info.path && info.corruptFiles === 1) {
+    const lines =
+      info.badLines === 1
+        ? "1 line could not be parsed"
+        : `${info.badLines} lines could not be parsed`;
+    return `This log has no JSON objects (${info.path}). ${lines}. tic-score did not score it.`;
+  }
+  return `No JSON objects in ${info.files} logs (${info.emptyFiles} empty, ${info.corruptFiles} not JSON, ${info.badLines} bad lines). tic-score did not score them.`;
+}
+
+export async function describeNoLogs(
+  paths: readonly string[],
+  home: string,
+  env: NodeJS.ProcessEnv,
+  looked: readonly string[],
+): Promise<string> {
+  const homes = agentHomes(home, env);
+  return noLogsMessage({
+    looked,
+    customPath: paths.length > 0,
+    claudeHome: homes.claude,
+    codexHome: homes.codex,
+    claudeExists: paths.length > 0 ? false : await directoryExists(homes.claude),
+    codexExists: paths.length > 0 ? false : await directoryExists(homes.codex),
+  });
+}
+
+async function directoryExists(dir: string): Promise<boolean> {
+  try {
+    const info = await stat(dir);
+    return info.isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 export async function scanLogs(options: ScanOptions): Promise<Report> {
@@ -38,7 +130,9 @@ export async function scanLogs(options: ScanOptions): Promise<Report> {
 
   const located = await locateLogFiles(options.paths, options.home, options.env);
   if (located.files.length === 0) {
-    throw new ScanError(noLogsMessage(located.looked));
+    throw new ScanError(
+      await describeNoLogs(options.paths, options.home, options.env, located.looked),
+    );
   }
 
   const pieces: Piece[] = [];
@@ -46,6 +140,9 @@ export async function scanLogs(options: ScanOptions): Promise<Report> {
   const files: string[] = [];
   let malformedLines = 0;
   let sessions = 0;
+  let emptyFiles = 0;
+  let corruptFiles = 0;
+  let jsonRecords = 0;
   const agents: Record<AgentId, number> = { claude: 0, codex: 0 };
 
   for (const file of located.files) {
@@ -61,17 +158,39 @@ export async function scanLogs(options: ScanOptions): Promise<Report> {
     const sessionId = path.basename(file);
     const parsed = parseFile(content, sessionId, detected);
     malformedLines += parsed.result.malformed;
+    const objects = countJsonObjects(content);
+    jsonRecords += objects;
+    if (objects === 0) {
+      if (content.replace(/^\uFEFF/, "").trim() === "") emptyFiles += 1;
+      else corruptFiles += 1;
+    }
+    const usable = parsed.result.records > 0 || parsed.result.pieces.length > 0;
     if (parsed.result.malformed > 0) {
       warnings.push({
         message: `skipped ${parsed.result.malformed} malformed line${parsed.result.malformed === 1 ? "" : "s"}`,
         file,
       });
     }
-    if (parsed.result.records > 0 || parsed.result.pieces.length > 0) {
+    if (usable) {
       sessions += 1;
       agents[parsed.agent] += 1;
     }
     pieces.push(...parsed.result.pieces);
+  }
+
+  if (files.length === 0) {
+    throw new ScanError(unreadableMessage(located.files.length));
+  }
+  if (jsonRecords === 0) {
+    throw new ScanError(
+      emptyOrCorruptMessage({
+        files: files.length,
+        emptyFiles,
+        corruptFiles,
+        badLines: malformedLines,
+        path: files.length === 1 ? (files[0] ?? null) : null,
+      }),
+    );
   }
 
   const analysis = analyze(pieces, {
@@ -101,6 +220,21 @@ export async function scanLogs(options: ScanOptions): Promise<Report> {
         ],
     files: options.redact ? [] : files,
   };
+}
+
+function countJsonObjects(content: string): number {
+  let count = 0;
+  for (const raw of content.split(/\n/)) {
+    const line = raw.replace(/^\uFEFF/, "").trim();
+    if (!line) continue;
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) count += 1;
+    } catch {
+      // The parser reports this line as malformed.
+    }
+  }
+  return count;
 }
 
 function summarizeWarnings(

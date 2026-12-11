@@ -11,13 +11,22 @@ export interface LogRoot {
 
 const SKIP_BASENAMES = new Set(["history.jsonl", "session_index.jsonl", "logs.jsonl"]);
 
+export function agentHomes(
+  home: string,
+  env: NodeJS.ProcessEnv,
+): { claude: string; codex: string } {
+  return {
+    claude: env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"),
+    codex: env.CODEX_HOME || path.join(home, ".codex"),
+  };
+}
+
 export function defaultRoots(home: string, env: NodeJS.ProcessEnv): LogRoot[] {
-  const claudeHome = env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
-  const codexHome = env.CODEX_HOME || path.join(home, ".codex");
+  const homes = agentHomes(home, env);
   return [
-    { dir: path.join(claudeHome, "projects"), kind: "claude" },
-    { dir: path.join(codexHome, "sessions"), kind: "codex" },
-    { dir: path.join(codexHome, "archived_sessions"), kind: "codex" },
+    { dir: path.join(homes.claude, "projects"), kind: "claude" },
+    { dir: path.join(homes.codex, "sessions"), kind: "codex" },
+    { dir: path.join(homes.codex, "archived_sessions"), kind: "codex" },
   ];
 }
 
